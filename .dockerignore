@@ -1,0 +1,19 @@
+# Fallback for builders that do not support per-Dockerfile ignore files
+# (docker/*.Dockerfile.dockerignore are used by BuildKit and take precedence).
+.git
+.github
+**/node_modules
+**/venv
+**/.venv
+**/build
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.env
+**/.env.*
+!**/.env.example
+src/backend/data
+src/backend/static/uploads
+src/backend/tests
+monitoring
+k8s
