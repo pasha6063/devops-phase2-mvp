@@ -10,6 +10,7 @@ dist/
 build/
 .next/
 coverage/
+.pytest_cache/
 
 # Environment files and secrets (use GitHub Secrets / K8s Secrets instead)
 .env
@@ -18,6 +19,15 @@ coverage/
 *.pem
 *.key
 kubeconfig
+
+# RentIQ runtime data (stored on volumes, not in Git)
+src/backend/static/uploads/
+src/backend/data/
+*.csv
+
+# Tool artifacts from the original FYP
+.embold/
+.github/modernize/
 
 # Logs
 logs/
