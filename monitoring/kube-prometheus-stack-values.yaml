@@ -1,0 +1,49 @@
+# Helm values for prometheus-community/kube-prometheus-stack
+# Prometheus (metrics + alert rules), Grafana (dashboards), node-exporter
+# (node CPU/memory), kube-state-metrics and kubelet/cAdvisor (pod CPU/memory).
+
+grafana:
+  admin:
+    existingSecret: grafana-admin       # created by install.ps1 / install.sh
+    userKey: admin-user
+    passwordKey: admin-password
+  service:
+    type: NodePort
+    nodePort: 30300                     # http://localhost:30300
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.monitoring.svc.cluster.local:3100
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 30090                     # http://localhost:30090
+  prometheusSpec:
+    # Pick up our ServiceMonitor and PrometheusRule regardless of their labels.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 3d
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+
+# Control-plane components are not reachable on Docker Desktop / Kind / Minikube;
+# scraping them would only produce "target down" alerts.
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+
+prometheus-node-exporter:
+  # Docker Desktop's VM does not allow mounting the host root as shared.
+  hostRootFsMount:
+    enabled: false
