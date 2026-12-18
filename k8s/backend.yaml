@@ -1,0 +1,122 @@
+# FastAPI backend: 2 replicas, rolling updates with no downtime, non-root,
+# uploads on a persistent volume, Prometheus metrics at /metrics.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads
+  labels:
+    app.kubernetes.io/part-of: rentiq
+spec:
+  # ReadWriteOnce: fine on a single-node cluster (Docker Desktop / Minikube / Kind / K3s).
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend            # NGINX in the frontend proxies to http://backend:8000
+  labels:
+    app.kubernetes.io/name: backend
+    app.kubernetes.io/part-of: rentiq
+spec:
+  type: ClusterIP          # internal only; reached through the frontend
+  selector:
+    app.kubernetes.io/name: backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  labels:
+    app.kubernetes.io/name: backend
+    app.kubernetes.io/part-of: rentiq
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0    # never drop below 2 ready pods during a deploy
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: backend
+        app.kubernetes.io/part-of: rentiq
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001     # uploads volume writable by the app user
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # Wait until MySQL accepts connections (the app creates tables at startup).
+        - name: wait-for-db
+          image: rentiq-backend
+          command:
+            - python
+            - -c
+            - |
+              import socket, sys, time
+              for _ in range(120):
+                  try:
+                      socket.create_connection(("db", 3306), timeout=2).close()
+                      sys.exit(0)
+                  except OSError:
+                      time.sleep(2)
+              sys.exit("database not reachable")
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      containers:
+        - name: backend
+          image: rentiq-backend      # replaced by kustomization.yaml / the CD job
+          ports:
+            - containerPort: 8000
+              name: http
+          envFrom:
+            - configMapRef:
+                name: rentiq-config
+          env:
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: rentiq-secrets, key: MYSQL_PASSWORD } }
+            - name: SECRET_KEY
+              valueFrom: { secretKeyRef: { name: rentiq-secrets, key: SECRET_KEY } }
+          readinessProbe:            # receives traffic only when the DB is reachable
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 4
+          livenessProbe:             # restarts the pod only if the process hangs
+            httpGet: { path: /health/live, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 4
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/static/uploads
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: uploads
+        - name: tmp
+          emptyDir: {}

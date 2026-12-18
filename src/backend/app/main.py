@@ -23,6 +23,11 @@ from app.api.v1.endpoints import (
 
 app = FastAPI(title="RentIQ API", version="1.0")
 
+# Prometheus metrics: request count, latency, errors (GET /metrics).
+from app.core.metrics import setup_metrics
+
+setup_metrics(app)
+
 # Application logs go to stdout/stderr (collected by Docker/Kubernetes later).
 logging.basicConfig(
     level=logging.INFO,

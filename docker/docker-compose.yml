@@ -79,7 +79,7 @@ services:
       - "${FRONTEND_PORT:-8080}:8080"
     read_only: true
     tmpfs:
-      - /tmp                             # nginx-unprivileged keeps pid/cache files in /tmp
+      - /tmp                             # nginx keeps pid/temp files in /tmp (non-root)
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     networks: [frontend_net]

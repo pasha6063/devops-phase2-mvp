@@ -1,0 +1,277 @@
+# RentIQ CI/CD pipeline:  lint -> test -> build & scan -> push -> deploy
+#
+# - Pull requests to main: lint, test, build, Trivy scan, Kubernetes smoke test.
+# - Push / merged PR to main: all of the above, then push images to GHCR
+#   (tags: latest + sha-<short SHA>) and deploy them to the live cluster.
+#
+# Security: every third-party action is pinned to a full commit SHA, and Trivy
+# runs as a pinned container image (the aquasecurity/trivy-action tags were
+# hijacked in March 2026), with no secrets passed to it.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cicd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BACKEND_IMAGE: ghcr.io/pasha6063/rentiq-backend
+  FRONTEND_IMAGE: ghcr.io/pasha6063/rentiq-frontend
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
+
+jobs:
+  # ------------------------------------------------------------------ 1. lint
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Backend lint (ruff - syntax errors & undefined names)
+        run: |
+          pip install ruff==0.17.8
+          ruff check --select E9,F63,F7,F82 --output-format github src/backend
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - name: Frontend lint (ESLint, react-app rules; errors fail the job)
+        working-directory: src/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx eslint --ext .js,.jsx src
+
+  # ------------------------------------------------------------------ 2. test
+  test:
+    name: Test
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: src/backend/requirements*.txt
+      - name: Backend unit tests (pytest)
+        working-directory: src/backend
+        run: |
+          pip install --only-binary=:all: -r requirements-dev.txt
+          python -m pytest -q
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - name: Frontend production build
+        working-directory: src/frontend
+        env:
+          CI: "false"   # existing lint warnings must not fail the build (lint job reports them)
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+  # ------------------------------------------------- 3. build, scan, k8s test, 4. push
+  build:
+    name: Build, scan & push images
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Image tag
+        id: meta
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build backend image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/backend.Dockerfile
+          load: true
+          tags: rentiq-backend:ci
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Build frontend image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/frontend.Dockerfile
+          load: true
+          tags: rentiq-frontend:ci
+          build-args: |
+            REACT_APP_API_BASE_URL=
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
+
+      - name: Image sizes
+        run: docker image ls --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}' | grep -E 'REPOSITORY|rentiq'
+
+      - name: Security scan (Trivy) - fail on fixable CRITICAL vulnerabilities
+        run: |
+          for img in rentiq-backend:ci rentiq-frontend:ci; do
+            echo "::group::Trivy report for $img (HIGH, CRITICAL)"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/" \
+              "$TRIVY_IMAGE" image --no-progress --scanners vuln --severity HIGH,CRITICAL "$img"
+            echo "::endgroup::"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/" \
+              "$TRIVY_IMAGE" image --no-progress --scanners vuln --severity CRITICAL --ignore-unfixed \
+              --exit-code 1 --quiet "$img"
+          done
+
+      # Real Kubernetes test of the manifests in k8s/ with the images just built.
+      - name: Create Kind cluster
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+        with:
+          cluster_name: rentiq-ci
+
+      - name: Deploy to Kind and smoke-test
+        run: |
+          set -euo pipefail
+          kind load docker-image rentiq-backend:ci rentiq-frontend:ci --name rentiq-ci
+
+          kubectl create namespace rentiq
+          kubectl -n rentiq create secret generic rentiq-secrets \
+            --from-literal=MYSQL_ROOT_PASSWORD="$(openssl rand -hex 16)" \
+            --from-literal=MYSQL_PASSWORD="$(openssl rand -hex 16)" \
+            --from-literal=SECRET_KEY="$(openssl rand -hex 32)"
+
+          mkdir -p ci-overlay
+          cat > ci-overlay/kustomization.yaml <<'EOF'
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources: [../k8s]
+          images:
+            - name: ghcr.io/pasha6063/rentiq-backend
+              newName: rentiq-backend
+              newTag: ci
+            - name: ghcr.io/pasha6063/rentiq-frontend
+              newName: rentiq-frontend
+              newTag: ci
+          EOF
+          kubectl apply -k ci-overlay
+
+          kubectl -n rentiq rollout status statefulset/mysql --timeout=300s
+          kubectl -n rentiq rollout status deployment/backend --timeout=300s
+          kubectl -n rentiq rollout status deployment/frontend --timeout=180s
+          kubectl -n rentiq get pods -o wide
+
+          kubectl -n rentiq port-forward svc/frontend 18080:8080 >/dev/null 2>&1 &
+          kubectl -n rentiq port-forward svc/backend 18000:8000 >/dev/null 2>&1 &
+          sleep 5
+          B=http://127.0.0.1:18080
+          curl -fsS "$B/healthz"
+          curl -fsS "$B/" | grep -q '<div id="root">'
+          curl -fsS "$B/api/v1/properties/" | grep -q '^\['
+          curl -fsS http://127.0.0.1:18000/health | tee /dev/stderr | grep -q '"ml_model":"loaded"'
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/v1/auth/register" \
+            -H 'Content-Type: application/json' \
+            -d '{"full_name":"CI Guest","email":"ci-guest@rentiq-ci.com","password":"cipassword1","role":"guest"}')
+          [ "$code" = 201 ] || { echo "register returned $code"; exit 1; }
+          curl -fsS -X POST "$B/api/v1/auth/login" -H 'Content-Type: application/json' \
+            -d '{"email":"ci-guest@rentiq-ci.com","password":"cipassword1"}' | grep -q access_token
+          curl -fsS http://127.0.0.1:18000/metrics | grep -q 'http_requests_total'
+          echo "Kubernetes smoke test passed"
+
+      - name: Kubernetes diagnostics
+        if: failure()
+        run: |
+          kubectl -n rentiq get all,pvc || true
+          kubectl -n rentiq describe pods || true
+          kubectl -n rentiq logs -l app.kubernetes.io/name=backend --all-containers --tail=100 || true
+          kubectl -n rentiq logs statefulset/mysql --tail=50 || true
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push images (latest + sha tag)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          push_image() {   # $1 = local image, $2 = registry repository
+            docker tag "$1" "$2:$TAG"
+            docker tag "$1" "$2:latest"
+            docker push "$2:$TAG"
+            docker push "$2:latest"
+          }
+          push_image rentiq-backend:ci "$BACKEND_IMAGE"
+          push_image rentiq-frontend:ci "$FRONTEND_IMAGE"
+          echo "Pushed: $BACKEND_IMAGE:$TAG, $FRONTEND_IMAGE:$TAG (+ latest)" >> "$GITHUB_STEP_SUMMARY"
+
+  # ------------------------------------------------------------------ 5. deploy
+  # Rolls the new images out to the live cluster. Runs on a self-hosted runner
+  # (label "rentiq") on the machine that hosts the cluster; switched on by the
+  # repository variable DEPLOY_ENABLED=true (see README "Continuous deployment").
+  deploy:
+    name: Deploy to Kubernetes
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: [self-hosted, rentiq]
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Update application secrets from GitHub Secrets
+        shell: powershell
+        env:
+          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          MYSQL_PASSWORD: ${{ secrets.MYSQL_PASSWORD }}
+          JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($n in "MYSQL_ROOT_PASSWORD","MYSQL_PASSWORD","JWT_SECRET_KEY") {
+            if (-not [Environment]::GetEnvironmentVariable($n)) { throw "Repository secret $n is not set" }
+          }
+          kubectl create namespace rentiq --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n rentiq create secret generic rentiq-secrets `
+            --from-literal=MYSQL_ROOT_PASSWORD="$env:MYSQL_ROOT_PASSWORD" `
+            --from-literal=MYSQL_PASSWORD="$env:MYSQL_PASSWORD" `
+            --from-literal=SECRET_KEY="$env:JWT_SECRET_KEY" `
+            --dry-run=client -o yaml | kubectl apply -f -
+          if ($LASTEXITCODE -ne 0) { throw "Could not update the Secret" }
+
+      - name: Rolling update to ${{ needs.build.outputs.tag }}
+        shell: powershell
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          (Get-Content k8s/kustomization.yaml) -replace 'newTag: latest', "newTag: $env:TAG" |
+            Set-Content k8s/kustomization.yaml
+          kubectl apply -k k8s
+          if ($LASTEXITCODE -ne 0) { throw "kubectl apply failed" }
+          kubectl -n rentiq rollout status statefulset/mysql --timeout=10m
+          kubectl -n rentiq rollout status deployment/backend --timeout=10m
+          if ($LASTEXITCODE -ne 0) { throw "backend rollout failed" }
+          kubectl -n rentiq rollout status deployment/frontend --timeout=5m
+          if ($LASTEXITCODE -ne 0) { throw "frontend rollout failed" }
+          kubectl -n rentiq get deploy -o wide
+          "Deployed $env:TAG to the live cluster" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY

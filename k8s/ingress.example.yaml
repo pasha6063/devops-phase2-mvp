@@ -1,0 +1,22 @@
+# OPTIONAL - only for clusters with an NGINX Ingress controller installed
+# (not applied by kustomization.yaml; the NodePort Service is the default).
+#   kubectl apply -n rentiq -f k8s/ingress.example.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rentiq
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 60m
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: rentiq.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 8080
