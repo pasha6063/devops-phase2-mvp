@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 #
-# RentIQ frontend: React (Create React App) built with Node, served by an
-# unprivileged NGINX (non-root, port 8080), which also forwards /api/ and
-# /static/uploads/ to the backend so the browser uses a single origin.
+# RentIQ frontend: React (Create React App) built with Node, served by the
+# official NGINX image running as a NON-ROOT user (UID 101, port 8080). NGINX
+# also forwards /api/ and /static/uploads/ to the backend (single origin).
 #
 # Build from the REPOSITORY ROOT:
 #   docker build -f docker/frontend.Dockerfile -t rentiq-frontend .
@@ -33,17 +33,24 @@ ENV REACT_APP_API_BASE_URL=${REACT_APP_API_BASE_URL} \
 RUN npm run build
 
 # ---------------------------------------------------------------- runtime stage
-FROM nginxinc/nginx-unprivileged:stable-alpine AS runtime
+# Official image, stable 1.30 line (security fixes are published here promptly).
+FROM nginx:1.30-alpine AS runtime
 
 LABEL org.opencontainers.image.title="rentiq-frontend" \
       org.opencontainers.image.description="RentIQ - AI-Based Rental and Hosting System (web UI)" \
       org.opencontainers.image.source="https://github.com/pasha6063/devops-phase2-mvp"
 
+# Apply the latest Alpine security updates (e.g. libraries the base image
+# shipped before a fix was released).
+RUN apk upgrade --no-cache
+
+# Non-root setup: pid/temp files in /tmp (see docker/nginx/nginx.conf).
+COPY docker/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY docker/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY docker/nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /app/build /usr/share/nginx/html
 
-# The base image already runs as the unprivileged "nginx" user (UID 101).
+# Run as the image's unprivileged "nginx" user (UID 101).
 USER 101
 
 EXPOSE 8080

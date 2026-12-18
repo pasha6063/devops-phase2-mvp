@@ -1,4 +1,4 @@
-# React frontend on unprivileged NGINX: 2 replicas, rolling updates with no
+# React frontend on NGINX (non-root, UID 101): 2 replicas, rolling updates with no
 # downtime. Public entry point: NodePort 30080 (http://localhost:30080 on
 # Docker Desktop; on Minikube use `minikube service -n rentiq frontend`).
 apiVersion: v1
@@ -68,7 +68,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
           volumeMounts:
-            - name: tmp              # nginx-unprivileged keeps pid/cache files in /tmp
+            - name: tmp              # nginx keeps pid/temp files in /tmp (non-root)
               mountPath: /tmp
       volumes:
         - name: tmp

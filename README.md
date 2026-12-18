@@ -71,7 +71,7 @@ flowchart LR
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 19 (Create React App), Tailwind CSS, served by `nginxinc/nginx-unprivileged` |
+| Frontend | React 19 (Create React App), Tailwind CSS, served by the official `nginx:1.30-alpine` image (non-root) |
 | Backend | Python 3.13, FastAPI, SQLAlchemy, JWT auth (python-jose, bcrypt) |
 | ML | scikit-learn 1.9.1 search ranker (`src/backend/ml_models/filter_ranker.pkl`) |
 | Database | MySQL 8.4 LTS |
