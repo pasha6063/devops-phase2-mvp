@@ -1,0 +1,116 @@
+# Manual end-to-end check of the observability stack in a throwaway Kind cluster:
+# deploys RentIQ (latest images from GHCR), installs monitoring/install.sh, sends
+# traffic, then verifies Prometheus scraping, the alert rule, Loki logs and the
+# Grafana dashboard. Run it from Actions -> "Monitoring check" -> Run workflow.
+name: Monitoring check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+        with:
+          cluster_name: rentiq-mon
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy RentIQ (latest images)
+        run: |
+          set -euo pipefail
+          for i in backend frontend; do
+            docker pull "ghcr.io/pasha6063/rentiq-$i:latest"
+            kind load docker-image "ghcr.io/pasha6063/rentiq-$i:latest" --name rentiq-mon
+          done
+          kubectl create namespace rentiq
+          kubectl -n rentiq create secret generic rentiq-secrets \
+            --from-literal=MYSQL_ROOT_PASSWORD="$(openssl rand -hex 16)" \
+            --from-literal=MYSQL_PASSWORD="$(openssl rand -hex 16)" \
+            --from-literal=SECRET_KEY="$(openssl rand -hex 32)"
+          kubectl apply -k k8s
+          # "latest" defaults to imagePullPolicy Always; use the images loaded into Kind.
+          for d in backend frontend; do
+            kubectl -n rentiq patch deployment "$d" --type=json \
+              -p '[{"op":"add","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"IfNotPresent"}]'
+          done
+          kubectl -n rentiq patch deployment backend --type=json \
+            -p '[{"op":"add","path":"/spec/template/spec/initContainers/0/imagePullPolicy","value":"IfNotPresent"}]'
+          kubectl -n rentiq rollout status statefulset/mysql --timeout=300s
+          kubectl -n rentiq rollout status deployment/backend --timeout=300s
+          kubectl -n rentiq rollout status deployment/frontend --timeout=180s
+
+      - name: Install monitoring stack
+        run: bash monitoring/install.sh
+
+      - name: Generate traffic (including errors)
+        run: |
+          kubectl -n rentiq port-forward svc/frontend 18080:8080 >/dev/null 2>&1 &
+          sleep 5
+          for _ in $(seq 1 60); do
+            curl -s -o /dev/null http://127.0.0.1:18080/api/v1/properties/
+            curl -s -o /dev/null http://127.0.0.1:18080/api/v1/properties/999999
+            curl -s -o /dev/null http://127.0.0.1:18080/api/v1/bookings/host
+          done
+
+      - name: Verify Prometheus, alert rule, Loki and Grafana
+        run: |
+          set -euo pipefail
+          kubectl -n monitoring port-forward svc/kps-kube-prometheus-stack-prometheus 19090:9090 >/dev/null 2>&1 &
+          kubectl -n monitoring port-forward svc/loki 13100:3100 >/dev/null 2>&1 &
+          kubectl -n monitoring port-forward svc/kps-grafana 13000:80 >/dev/null 2>&1 &
+          sleep 8
+
+          ok=""
+          for _ in $(seq 1 30); do   # wait for scrapes (15s interval)
+            if curl -s 'http://127.0.0.1:19090/api/v1/query' --data-urlencode \
+                 'query=sum(http_requests_total{namespace="rentiq"})' | grep -q '"result":\[{'; then ok=1; break; fi
+            sleep 10
+          done
+          [ -n "$ok" ] || { echo "Prometheus has no RentIQ metrics"; exit 1; }
+          echo "Prometheus: RentIQ request metrics present"
+
+          curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+            'query=sum(up{job="node-exporter"})' | grep -q '"result":\[{' && echo "Prometheus: node metrics present"
+          curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+            'query=sum(container_memory_working_set_bytes{namespace="rentiq"})' | grep -q '"result":\[{' \
+            && echo "Prometheus: pod CPU/memory metrics present"
+          curl -s http://127.0.0.1:19090/api/v1/rules | grep -q RentIQHighErrorRate && echo "Prometheus: alert rule loaded"
+
+          ok=""
+          for _ in $(seq 1 30); do
+            if curl -s -G http://127.0.0.1:13100/loki/api/v1/query_range \
+                 --data-urlencode 'query={namespace="rentiq"}' --data-urlencode 'limit=5' | grep -q '"values":\[\['; then ok=1; break; fi
+            sleep 10
+          done
+          [ -n "$ok" ] || { echo "Loki has no RentIQ logs"; exit 1; }
+          echo "Loki: RentIQ pod logs present"
+
+          PW=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
+          ok=""
+          for _ in $(seq 1 18); do
+            if curl -s -u "admin:$PW" http://127.0.0.1:13000/api/dashboards/uid/rentiq-overview | grep -q '"uid":"rentiq-overview"'; then ok=1; break; fi
+            sleep 10
+          done
+          [ -n "$ok" ] || { echo "Grafana dashboard not loaded"; exit 1; }
+          curl -s -u "admin:$PW" http://127.0.0.1:13000/api/datasources | grep -q '"type":"loki"'
+          echo "Grafana: dashboard 'RentIQ - Application Overview' and Loki data source present"
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get pods -A || true
+          kubectl -n monitoring get events --sort-by=.lastTimestamp | tail -40 || true
