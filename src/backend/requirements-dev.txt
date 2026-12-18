@@ -1,4 +1,5 @@
 -r requirements.txt
-# Test-only dependencies (not installed in the production image)
+# Test/lint-only dependencies (not installed in the production image)
 pytest==9.2.0
 httpx2==2.18.1
+ruff==0.17.8

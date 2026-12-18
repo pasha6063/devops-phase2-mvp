@@ -61,3 +61,32 @@ def test_liveness_does_not_depend_on_db(client, monkeypatch):
 
     monkeypatch.setattr(main, "engine", BrokenEngine())
     assert client.get("/health/live").status_code == 200
+
+
+# ------------------------------------------------------------------ Prometheus metrics
+
+
+def test_metrics_endpoint_exposes_http_metrics(client):
+    client.get("/api/v1/properties/")
+    client.get("/api/v1/properties/999999")          # 404, counted under the route template
+    r = client.get("/metrics")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/plain")
+    body = r.text
+    assert "http_requests_total" in body and "http_request_duration_seconds_bucket" in body
+    assert 'path="/api/v1/properties/{property_id}"' in body   # template, not raw id
+    assert 'status="404"' in body
+    assert "/999999" not in body
+
+
+def test_errors_are_counted_as_5xx(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api.v1.endpoints import properties
+    from app.main import app
+
+    monkeypatch.setattr(properties, "rank_properties_with_model",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with TestClient(app, raise_server_exceptions=False) as c:
+        assert c.get("/api/v1/properties/").status_code == 500
+        assert 'path="/api/v1/properties/",status="500"' in c.get("/metrics").text.replace('method="GET",', "")

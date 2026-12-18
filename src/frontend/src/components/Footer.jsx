@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import logo from "../assets/images/logo.png";
+import { APP_VERSION } from "../config/version";
 
 export default function Footer() {
   const [newsletterEmail, setNewsletterEmail] = useState("");
@@ -166,6 +167,9 @@ export default function Footer() {
           <p>
             &copy; {new Date().getFullYear()} RentIQ (Pvt) Ltd. All rights
             reserved.
+            <span className="block sm:inline sm:ml-3" data-testid="app-version">
+              App Version: {APP_VERSION}
+            </span>
           </p>
           <div className="flex flex-wrap gap-6 font-medium">
             <a href="#" className="hover:text-gray-900 transition">
