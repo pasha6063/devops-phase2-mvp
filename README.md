@@ -258,3 +258,5 @@ Interactive docs (Swagger UI) are served by the backend at `/docs`, e.g. `kubect
 | Ghazanfar Pasha | [@pasha6063](https://github.com/pasha6063) | Team lead, repository owner | RentIQ application (frontend, backend, ML search ranker); Phase 2 security fixes; Docker images and Compose; Kubernetes manifests; GitHub Actions CI/CD pipeline; monitoring setup |
 | Ahmed Tariq | [@Ahmad-Tariq-1](https://github.com/Ahmad-Tariq-1) | Quality assurance & reviews | Pull request reviews and approvals; testing of authentication, property and booking flows; Kubernetes deployment testing on the local cluster; README and API documentation review |
 | Hafiz Muhammad Hamza Hashmi | [@fax9](https://github.com/fax9) | Observability & demo | Grafana dashboard and Loki log verification; alert rule testing (5xx error rate); live CI/CD verification and demo video; architecture diagram |
+
+Hamza Hashmi
