@@ -260,3 +260,4 @@ Interactive docs (Swagger UI) are served by the backend at `/docs`, e.g. `kubect
 | Hafiz Muhammad Hamza Hashmi | [@fax9](https://github.com/fax9) | Observability & demo | Grafana dashboard and Loki log verification; alert rule testing (5xx error rate); live CI/CD verification and demo video; architecture diagram |
 
 Hamza Hashmi
+Ahmad Tariq
