@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   CalendarCheck,
   RefreshCw,
@@ -107,90 +107,97 @@ async function syncStatusToBackend(bookingId, statusValue) {
 }
 
 export default function BookingsPanel() {
-  const [bookings, setBookings] = useState(() => loadSyncedBookings());
-  const [loading, setLoading] = useState(true);
+  const [initialToken] = useState(() => getAuthToken());
+  const [bookings, setBookings] = useState(() =>
+    initialToken ? loadSyncedBookings() : loadLocalOnlyBookings(),
+  );
+  const [loading, setLoading] = useState(Boolean(initialToken));
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [updatingId, setUpdatingId] = useState(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(
+    initialToken ? "" : AUTH_MESSAGES[401],
+  );
 
-  const fetchHostBookings = useCallback(async (isManualRefresh = false) => {
+  const fetchHostBookings = useCallback(async () => {
     try {
-      if (isManualRefresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
-      setNotice("");
-
       const token = getAuthToken();
       if (!token) {
-        // Never call the host endpoint anonymously; show only this browser's
-        // unsynced bookings, not cached server data.
-        setNotice(AUTH_MESSAGES[401]);
-        setBookings(loadLocalOnlyBookings());
-        return;
+        return {
+          bookings: loadLocalOnlyBookings(),
+          notice: AUTH_MESSAGES[401],
+        };
       }
       const headers = {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       };
 
-      let apiSucceeded = false;
-      let apiBookings = [];
-
-      try {
-        const response = await fetch(`${API_BASE_URL}/bookings/host`, {
-          headers,
-        });
-        if (response.status === 401 || response.status === 403) {
-          setNotice(AUTH_MESSAGES[response.status]);
-          setBookings(loadLocalOnlyBookings());
-          return;
-        }
-        if (response.ok) {
-          apiSucceeded = true;
-          const data = await response.json();
-          const rawList = Array.isArray(data)
-            ? data
-            : Array.isArray(data?.bookings)
-              ? data.bookings
-              : Array.isArray(data?.results)
-                ? data.results
-                : Array.isArray(data?.items)
-                  ? data.items
-                  : [];
-          apiBookings = rawList.map((item) => normalizeBooking(item));
-        }
-      } catch {
-        apiSucceeded = false;
+      const response = await fetch(`${API_BASE_URL}/bookings/host`, {
+        headers,
+      });
+      if (response.status === 401 || response.status === 403) {
+        return {
+          bookings: loadLocalOnlyBookings(),
+          notice: AUTH_MESSAGES[response.status],
+        };
       }
 
-      if (apiSucceeded) {
+      if (response.ok) {
+        const data = await response.json();
+        const rawList = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.bookings)
+            ? data.bookings
+            : Array.isArray(data?.results)
+              ? data.results
+              : Array.isArray(data?.items)
+                ? data.items
+                : [];
+        const apiBookings = rawList.map((item) => normalizeBooking(item));
         const localOnly = loadLocalOnlyBookings();
         const mergedMap = new Map();
-        [...apiBookings, ...localOnly].forEach((b) => {
-          mergedMap.set(String(b.id), b);
+        [...apiBookings, ...localOnly].forEach((booking) => {
+          mergedMap.set(String(booking.id), booking);
         });
-        const mergedEvaluated = saveSyncedBookings(
-          Array.from(mergedMap.values()),
-        );
-        setBookings(mergedEvaluated);
-      } else {
-        setBookings(loadSyncedBookings());
+        return {
+          bookings: saveSyncedBookings(Array.from(mergedMap.values())),
+          notice: "",
+        };
       }
     } catch (error) {
       console.error("Failed to fetch host bookings:", error);
-      setBookings(loadSyncedBookings());
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
     }
+
+    return { bookings: loadSyncedBookings(), notice: "" };
   }, []);
 
+  const applyHostBookings = useCallback(
+    ({ bookings: loadedBookings, notice: loadedNotice }) => {
+      setBookings(loadedBookings);
+      setNotice(loadedNotice);
+    },
+    [],
+  );
+
   useEffect(() => {
-    fetchHostBookings(false);
+    let active = true;
+    if (initialToken) {
+      fetchHostBookings()
+        .then((result) => {
+          if (active) applyHostBookings(result);
+        })
+        .catch((error) => {
+          if (active) {
+            console.error("Failed to fetch host bookings:", error);
+            setBookings(loadSyncedBookings());
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
 
     const handleSyncUpdate = () => {
       setBookings(loadSyncedBookings());
@@ -199,10 +206,23 @@ export default function BookingsPanel() {
     window.addEventListener(BOOKINGS_UPDATED_EVENT, handleSyncUpdate);
     window.addEventListener("storage", handleSyncUpdate);
     return () => {
+      active = false;
       window.removeEventListener(BOOKINGS_UPDATED_EVENT, handleSyncUpdate);
       window.removeEventListener("storage", handleSyncUpdate);
     };
-  }, [fetchHostBookings]);
+  }, [applyHostBookings, fetchHostBookings, initialToken]);
+
+  const refreshHostBookings = () => {
+    if (!getAuthToken()) return;
+    setRefreshing(true);
+    fetchHostBookings()
+      .then(applyHostBookings)
+      .catch((error) => {
+        console.error("Failed to fetch host bookings:", error);
+        setBookings(loadSyncedBookings());
+      })
+      .finally(() => setRefreshing(false));
+  };
 
   const handleApprove = async (booking) => {
     setUpdatingId(booking.id);
@@ -345,7 +365,7 @@ export default function BookingsPanel() {
 
         <button
           type="button"
-          onClick={() => fetchHostBookings(true)}
+          onClick={refreshHostBookings}
           disabled={refreshing}
           className="inline-flex items-center justify-center gap-2 bg-gray-50 hover:bg-gray-100 text-gray-800 border border-gray-200 text-xs font-bold px-4 py-2.5 rounded-2xl transition cursor-pointer disabled:opacity-60 self-start sm:self-auto"
         >

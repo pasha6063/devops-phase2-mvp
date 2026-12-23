@@ -1,13 +1,11 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Sparkles,
   CheckCircle2,
   ArrowRight,
-  TrendingUp,
   Users,
   Home as HomeIcon,
-  Tag,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";

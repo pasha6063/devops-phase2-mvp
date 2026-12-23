@@ -1,28 +1,21 @@
-import React, { useState, useEffect } from "react";
+import { useState } from "react";
 import { User, Mail, Phone, Building, CheckCircle2, Save } from "lucide-react";
 import { getTabAuthSession } from "../../../utils/authSession";
 
 export default function HostProfilePanel() {
-  const [profile, setProfile] = useState({
-    fullName: "Host",
-    email: "",
-    phone: "",
-    bankName: "",
-    accountTitle: "",
-    iban: "",
-  });
-  const [savedNotice, setSavedNotice] = useState(false);
-
-  useEffect(() => {
+  const [profile, setProfile] = useState(() => {
     const session = getTabAuthSession();
     const user = session.user || {};
-    setProfile((prev) => ({
-      ...prev,
+    return {
       fullName: user.full_name || user.name || "Host",
       email: user.email || "",
       phone: user.phone || "",
-    }));
-  }, []);
+      bankName: "",
+      accountTitle: "",
+      iban: "",
+    };
+  });
+  const [savedNotice, setSavedNotice] = useState(false);
 
   const handleSave = (e) => {
     e.preventDefault();

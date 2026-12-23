@@ -1,4 +1,4 @@
-import React, {
+import {
   useState,
   useEffect,
   useRef,
@@ -56,10 +56,24 @@ export default function PropertyDetail() {
     d.setHours(0, 0, 0, 0);
     return d;
   }, []);
+  const queryParams = new URLSearchParams(location.search);
+  const parseQueryDate = (key) => {
+    const rawDate = queryParams.get(key);
+    if (!rawDate) return null;
+    const parsedDate = new Date(rawDate);
+    return !isNaN(parsedDate.getTime()) && parsedDate >= today
+      ? parsedDate
+      : null;
+  };
+  const queryGuests = Number(queryParams.get("guests"));
 
   // Booking & Calendar States
-  const [checkInDate, setCheckInDate] = useState(null);
-  const [checkOutDate, setCheckOutDate] = useState(null);
+  const [checkInDate, setCheckInDate] = useState(() =>
+    parseQueryDate("checkIn"),
+  );
+  const [checkOutDate, setCheckOutDate] = useState(() =>
+    parseQueryDate("checkOut"),
+  );
   const [showCheckInCalendar, setShowCheckInCalendar] = useState(false);
   const [showCheckOutCalendar, setShowCheckOutCalendar] = useState(false);
   const [showGuestsDropdown, setShowGuestsDropdown] = useState(false);
@@ -77,7 +91,9 @@ export default function PropertyDetail() {
     actionPath: "",
   });
 
-  const [guestsCount, setGuestsCount] = useState(null);
+  const [guestsCount, setGuestsCount] = useState(() =>
+    queryGuests && queryGuests >= 1 ? queryGuests : null,
+  );
   const [isLiked, setIsLiked] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -91,6 +107,7 @@ export default function PropertyDetail() {
 
   // Reviews States
   const [reviewsList, setReviewsList] = useState([]);
+  const [reviewTimestamp, setReviewTimestamp] = useState(null);
   const [newComment, setNewComment] = useState("");
   const [rating, setRating] = useState(0);
   const [visibleReviewsCount, setVisibleReviewsCount] = useState(3);
@@ -193,12 +210,13 @@ export default function PropertyDetail() {
     return Number(avg.toFixed(1));
   };
 
-  const formatReviewTime = (rev) => {
+  const formatReviewTime = (rev, now) => {
     const rawDate = rev.created_at || rev.createdAt || rev.date;
     if (!rawDate) return "Recently";
     const parsed = new Date(rawDate);
     if (isNaN(parsed.getTime())) return "Recently";
-    const diffMs = Date.now() - parsed.getTime();
+    if (!now) return "Recently";
+    const diffMs = now - parsed.getTime();
     const diffMins = Math.floor(diffMs / 60000);
     if (diffMins < 1) return "Just now";
     if (diffMins < 60) return `${diffMins} min ago`;
@@ -232,24 +250,12 @@ export default function PropertyDetail() {
     return false;
   };
 
-  // Sync favourite heart state when property loads
-  useEffect(() => {
-    if (!property) return;
-    const favs = readFavoritesList();
-    const exists = favs.some((item) => String(item.id) === String(property.id));
-    setIsLiked(exists);
-  }, [property, readFavoritesList]);
-
-  // Keep selected guests within property's maxGuests when selected
-  useEffect(() => {
-    if (
-      guestsCount !== null &&
-      property?.maxGuests &&
-      guestsCount > property.maxGuests
-    ) {
-      setGuestsCount(property.maxGuests);
-    }
-  }, [property, guestsCount]);
+  const effectiveGuestsCount =
+    guestsCount !== null &&
+    property?.maxGuests &&
+    guestsCount > property.maxGuests
+      ? property.maxGuests
+      : guestsCount;
 
   // Toggle Favourite (Wishlist)
   const handleToggleFavorite = async () => {
@@ -434,6 +440,11 @@ export default function PropertyDetail() {
         };
 
         setProperty(formattedProperty);
+        setIsLiked(
+          readFavoritesList().some(
+            (item) => String(item.id) === String(formattedProperty.id),
+          ),
+        );
         setCurrentImageIndex(0);
 
         const revResponse = await fetch(
@@ -442,6 +453,7 @@ export default function PropertyDetail() {
         if (revResponse.ok) {
           const revData = await revResponse.json();
           setReviewsList(Array.isArray(revData) ? revData : []);
+          setReviewTimestamp(Date.now());
         }
       } catch (err) {
         console.error("Error fetching property detail:", err);
@@ -453,26 +465,7 @@ export default function PropertyDetail() {
     if (id) {
       fetchPropertyData();
     }
-  }, [id]);
-
-  // Read query params if passed from Explore/Home page
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const checkInParam = params.get("checkIn");
-    const checkOutParam = params.get("checkOut");
-    const guestsParam = Number(params.get("guests"));
-    if (checkInParam) {
-      const parsedIn = new Date(checkInParam);
-      if (!isNaN(parsedIn) && parsedIn >= today) setCheckInDate(parsedIn);
-    }
-    if (checkOutParam) {
-      const parsedOut = new Date(checkOutParam);
-      if (!isNaN(parsedOut) && parsedOut >= today) setCheckOutDate(parsedOut);
-    }
-    if (guestsParam && guestsParam >= 1) {
-      setGuestsCount(guestsParam);
-    }
-  }, [location.search, today]);
+  }, [id, readFavoritesList]);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -565,7 +558,7 @@ export default function PropertyDetail() {
       return;
     }
 
-    if (!guestsCount || guestsCount < 1) {
+    if (!effectiveGuestsCount || effectiveGuestsCount < 1) {
       setShowGuestAlertModal(true);
       return;
     }
@@ -573,13 +566,13 @@ export default function PropertyDetail() {
     const checkInStr = encodeURIComponent(checkInDate.toLocaleDateString());
     const checkOutStr = encodeURIComponent(checkOutDate.toLocaleDateString());
     navigate(
-      `/checkout?propertyId=${property.id}&checkIn=${checkInStr}&checkOut=${checkOutStr}&guests=${guestsCount}`,
+      `/checkout?propertyId=${property.id}&checkIn=${checkInStr}&checkOut=${checkOutStr}&guests=${effectiveGuestsCount}`,
       {
         state: {
           property,
           checkInDate: checkInDate.toISOString(),
           checkOutDate: checkOutDate.toISOString(),
-          guestsCount,
+          guestsCount: effectiveGuestsCount,
           nightsCount,
           staySubtotal,
         },
@@ -640,6 +633,7 @@ export default function PropertyDetail() {
 
       const updatedReviews = [newRevItem, ...reviewsList];
       setReviewsList(updatedReviews);
+      setReviewTimestamp(Date.now());
       setProperty((prev) => ({
         ...prev,
         rating: recalculateAverageRating(updatedReviews),
@@ -1367,7 +1361,7 @@ export default function PropertyDetail() {
                                       ))}
                                     </div>
                                     <span className="text-[11px] text-gray-500 font-semibold">
-                                      {formatReviewTime(rev)}
+                                      {formatReviewTime(rev, reviewTimestamp)}
                                     </span>
                                     {rev.edited && (
                                       <span className="text-[10px] text-gray-400 font-medium">
@@ -1620,13 +1614,13 @@ export default function PropertyDetail() {
                           </span>
                           <span
                             className={`block text-xs truncate ${
-                              guestsCount
+                              effectiveGuestsCount
                                 ? "font-extrabold text-gray-900"
                                 : "font-bold text-gray-500"
                             }`}
                           >
-                            {guestsCount
-                              ? `${guestsCount} ${guestsCount === 1 ? "Guest" : "Guests"}`
+                            {effectiveGuestsCount
+                              ? `${effectiveGuestsCount} ${effectiveGuestsCount === 1 ? "Guest" : "Guests"}`
                               : "Select guest"}
                           </span>
                         </div>
@@ -1648,7 +1642,7 @@ export default function PropertyDetail() {
                             setShowGuestsDropdown(false);
                           }}
                           className={`w-full px-3 py-2 rounded-xl text-left transition cursor-pointer flex items-center justify-between gap-2 ${
-                            !guestsCount
+                            !effectiveGuestsCount
                               ? "bg-coral-500/10 text-coral-600"
                               : "text-gray-500 hover:bg-gray-50 hover:text-gray-800"
                           }`}
@@ -1656,7 +1650,7 @@ export default function PropertyDetail() {
                           <span className="text-xs font-bold">
                             Select guest
                           </span>
-                          {!guestsCount && (
+                          {!effectiveGuestsCount && (
                             <span className="w-5 h-5 rounded-full bg-coral-500 text-white flex items-center justify-center shrink-0">
                               <Check size={12} />
                             </span>
@@ -1664,7 +1658,7 @@ export default function PropertyDetail() {
                         </button>
 
                         {guestOptions.map((option) => {
-                          const isSelected = guestsCount === option.value;
+                          const isSelected = effectiveGuestsCount === option.value;
                           return (
                             <button
                               key={option.value}
@@ -1710,8 +1704,8 @@ export default function PropertyDetail() {
                       <div className="flex items-center justify-between text-gray-600 font-medium">
                         <span>Selected Guests</span>
                         <span className="font-bold text-gray-800">
-                          {guestsCount
-                            ? `${guestsCount} ${guestsCount === 1 ? "Guest" : "Guests"}`
+                          {effectiveGuestsCount
+                            ? `${effectiveGuestsCount} ${effectiveGuestsCount === 1 ? "Guest" : "Guests"}`
                             : "Select guest"}
                         </span>
                       </div>

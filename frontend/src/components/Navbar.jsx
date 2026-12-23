@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   User,
@@ -12,35 +12,24 @@ import logo from "../assets/images/logo.png";
 import { getTabAuthSession, clearTabAuthSession } from "../utils/authSession";
 
 export default function Navbar() {
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [userEmail, setUserEmail] = useState("");
-  const [userName, setUserName] = useState("");
-  const [userAvatar, setUserAvatar] = useState("");
 
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
-
-  useEffect(() => {
-    const tabSession = getTabAuthSession();
-    const logged = Boolean(tabSession.isLoggedIn && tabSession.token);
-    const role = tabSession.role || "";
-    const userData = tabSession.user || {};
-
-    const activeForNavbar = logged && role !== "host" && role !== "admin";
-    setIsLoggedIn(activeForNavbar);
-
-    if (activeForNavbar) {
-      setUserEmail(userData.email || "user@gmail.com");
-      setUserName(userData.full_name || userData.name || "User");
-      setUserAvatar(userData.avatar || userData.profile_image || "");
-    } else {
-      setUserEmail("");
-      setUserName("");
-      setUserAvatar("");
-    }
-  }, [location.pathname]);
+  const tabSession = getTabAuthSession();
+  const userData = tabSession.user || {};
+  const isLoggedIn =
+    Boolean(tabSession.isLoggedIn && tabSession.token) &&
+    tabSession.role !== "host" &&
+    tabSession.role !== "admin";
+  const userEmail = isLoggedIn ? userData.email || "user@gmail.com" : "";
+  const userName = isLoggedIn
+    ? userData.full_name || userData.name || "User"
+    : "";
+  const userAvatar = isLoggedIn
+    ? userData.avatar || userData.profile_image || ""
+    : "";
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -54,10 +43,6 @@ export default function Navbar() {
 
   const handleLogout = () => {
     clearTabAuthSession();
-    setIsLoggedIn(false);
-    setUserEmail("");
-    setUserName("");
-    setUserAvatar("");
     setDropdownOpen(false);
 
     if (

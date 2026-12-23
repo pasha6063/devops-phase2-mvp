@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import {
@@ -378,10 +378,10 @@ export default function AdminDashboard() {
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [banner, setBanner] = useState(null);
 
-  const showBanner = (type, text) => {
+  const showBanner = useCallback((type, text) => {
     setBanner({ type, text });
     setTimeout(() => setBanner(null), 4000);
-  };
+  }, []);
 
   const getAuthHeaders = () => {
     const token = getTabToken();
@@ -389,34 +389,68 @@ export default function AdminDashboard() {
   };
 
   const fetchAdminData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const headers = getAuthHeaders();
-      const [overviewRes, pendingRes, usersRes, propsRes] = await Promise.all([
-        axios.get(`${API_BASE}/admin/overview`, { headers }),
-        axios.get(`${API_BASE}/admin/pending-hosts`, { headers }),
-        axios.get(`${API_BASE}/admin/users`, { headers }),
-        axios.get(`${API_BASE}/admin/properties`, { headers }),
-      ]);
+    const headers = getAuthHeaders();
+    const [overviewRes, pendingRes, usersRes, propsRes] = await Promise.all([
+      axios.get(`${API_BASE}/admin/overview`, { headers }),
+      axios.get(`${API_BASE}/admin/pending-hosts`, { headers }),
+      axios.get(`${API_BASE}/admin/users`, { headers }),
+      axios.get(`${API_BASE}/admin/properties`, { headers }),
+    ]);
 
-      setOverview(overviewRes.data || {});
-      setPendingHosts(Array.isArray(pendingRes.data) ? pendingRes.data : []);
-      setUsers(Array.isArray(usersRes.data) ? usersRes.data : []);
-      setProperties(Array.isArray(propsRes.data) ? propsRes.data : []);
-    } catch (err) {
+    return {
+      overview: overviewRes.data || {},
+      pendingHosts: Array.isArray(pendingRes.data) ? pendingRes.data : [],
+      users: Array.isArray(usersRes.data) ? usersRes.data : [],
+      properties: Array.isArray(propsRes.data) ? propsRes.data : [],
+    };
+  }, []);
+
+  const applyAdminData = useCallback((data) => {
+    setOverview(data.overview);
+    setPendingHosts(data.pendingHosts);
+    setUsers(data.users);
+    setProperties(data.properties);
+  }, []);
+
+  const reportAdminFetchError = useCallback(
+    (err) => {
       console.error("Admin dashboard fetch error:", err);
       const msg =
         err?.response?.data?.detail ||
         "Admin data load karne mein masla aaya. Check karein ke is tab mein aap admin se logged in hain.";
       showBanner("error", msg);
+    },
+    [showBanner],
+  );
+
+  const refreshAdminData = async () => {
+    setLoading(true);
+    try {
+      applyAdminData(await fetchAdminData());
+    } catch (err) {
+      reportAdminFetchError(err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
-    fetchAdminData();
-  }, [fetchAdminData]);
+    let active = true;
+    fetchAdminData()
+      .then((data) => {
+        if (active) applyAdminData(data);
+      })
+      .catch((err) => {
+        if (active) reportAdminFetchError(err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [applyAdminData, fetchAdminData, reportAdminFetchError]);
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -440,7 +474,7 @@ export default function AdminDashboard() {
         { headers: getAuthHeaders() },
       );
       showBanner("success", "Host account approve ho gaya hai!");
-      await fetchAdminData();
+      await refreshAdminData();
     } catch (err) {
       showBanner(
         "error",
@@ -458,7 +492,7 @@ export default function AdminDashboard() {
         headers: getAuthHeaders(),
       });
       showBanner("success", "Pending host request reject kar di gayi.");
-      await fetchAdminData();
+      await refreshAdminData();
     } catch (err) {
       showBanner(
         "error",
@@ -481,7 +515,7 @@ export default function AdminDashboard() {
         "success",
         `Property "${prop.title}" ab ${nextStatus ? "Active" : "Inactive"} hai.`,
       );
-      await fetchAdminData();
+      await refreshAdminData();
     } catch (err) {
       showBanner(
         "error",
@@ -499,7 +533,7 @@ export default function AdminDashboard() {
         headers: getAuthHeaders(),
       });
       showBanner("success", "Property delete ho gayi.");
-      await fetchAdminData();
+      await refreshAdminData();
     } catch (err) {
       showBanner(
         "error",
@@ -534,7 +568,7 @@ export default function AdminDashboard() {
             overview={overview}
             pendingHosts={pendingHosts}
             setActiveTab={setActiveTab}
-            onRefresh={fetchAdminData}
+            onRefresh={refreshAdminData}
           />
         );
       case "Pending Hosts":
@@ -563,7 +597,7 @@ export default function AdminDashboard() {
             overview={overview}
             pendingHosts={pendingHosts}
             setActiveTab={setActiveTab}
-            onRefresh={fetchAdminData}
+            onRefresh={refreshAdminData}
           />
         );
     }

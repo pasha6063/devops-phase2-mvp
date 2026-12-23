@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import axios from "axios";
 import {
   MapPin,
@@ -98,7 +98,7 @@ function PropertyDetailPanel({ propertyId, onBack }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {property.photos &&
             property.photos
-              .replace(/[\[\]"]/g, "")
+              .replace(/[[\]"]/g, "")
               .split(",")
               .map((img, idx) => {
                 let imgUrl = img.trim();
@@ -268,7 +268,7 @@ function EditPropertyPanel({ propertyId, onBack, onUpdated, showPopup }) {
           const photoList =
             typeof prop.photos === "string"
               ? prop.photos
-                  .replace(/[\[\]"]/g, "")
+                  .replace(/[[\]"]/g, "")
                   .split(",")
                   .map((p) => p.trim())
                   .filter((p) => p.length > 0)
@@ -635,15 +635,12 @@ function EditPropertyPanel({ propertyId, onBack, onUpdated, showPopup }) {
           </div>
           <div className="flex flex-wrap items-center gap-4">
             {photos.map((photo, index) => {
-              let preview = "";
-              if (typeof photo === "string") {
-                if (photo.startsWith("http://") || photo.startsWith("https://"))
-                  preview = photo;
-                else
-                  preview = `${API_ROOT}/${photo.replace(/^\/+/, "")}`;
-              } else {
-                preview = URL.createObjectURL(photo);
-              }
+              const preview =
+                typeof photo === "string"
+                  ? photo.startsWith("http://") || photo.startsWith("https://")
+                    ? photo
+                    : `${API_ROOT}/${photo.replace(/^\/+/, "")}`
+                  : URL.createObjectURL(photo);
               return (
                 <div
                   key={index}
@@ -711,9 +708,12 @@ function EditPropertyPanel({ propertyId, onBack, onUpdated, showPopup }) {
 
 // 3. Main HostPropertiesCardView Component
 function HostPropertiesCardView({ onAddClick }) {
+  const [authToken] = useState(() => getTabToken());
   const [properties, setProperties] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(Boolean(authToken));
+  const [error, setError] = useState(
+    authToken ? null : "Token nahi mila. Please login karein.",
+  );
   const [inactiveIds, setInactiveIds] = useState([]);
   const [editingId, setEditingId] = useState(null);
   const [viewingId, setViewingId] = useState(null);
@@ -731,37 +731,45 @@ function HostPropertiesCardView({ onAddClick }) {
   };
 
   const fetchHostProperties = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const token = getTabToken();
-      if (!token) {
-        setError("Token nahi mila. Please login karein.");
-        setLoading(false);
-        return;
-      }
-      const response = await axios.get(
-        `${API_ROOT}/api/v1/properties/my-properties`,
+    const token = getTabToken();
+    if (!token) return null;
+    const response = await axios.get(
+      `${API_ROOT}/api/v1/properties/my-properties`,
         { headers: { Authorization: `Bearer ${token}` } },
-      );
-      setProperties(response.data);
-
-      // Database se aane wale inactive status ko state mein set karna
-      const inactiveList = response.data
-        .filter((p) => p.is_active === false)
-        .map((p) => p.id);
-      setInactiveIds(inactiveList);
-    } catch (err) {
-      console.error("Error fetching properties:", err);
-      setError("Properties load karne mein masla aa gaya.");
-    } finally {
-      setLoading(false);
-    }
+    );
+    const inactiveList = response.data
+      .filter((p) => p.is_active === false)
+      .map((p) => p.id);
+    return { properties: response.data, inactiveIds: inactiveList };
   };
 
   useEffect(() => {
-    fetchHostProperties();
-  }, []);
+    if (!authToken) return;
+    let active = true;
+    fetchHostProperties()
+      .then((result) => {
+        if (!active || !result) return;
+        const {
+          properties: loadedProperties,
+          inactiveIds: loadedInactiveIds,
+        } = result;
+        setProperties(loadedProperties);
+        setInactiveIds(loadedInactiveIds);
+      })
+      .catch((err) => {
+        if (active) {
+          console.error("Error fetching properties:", err);
+          setError("Properties load karne mein masla aa gaya.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authToken]);
 
   const handleEdit = (id) => setEditingId(id);
   const confirmDelete = (id) => {
@@ -894,7 +902,7 @@ function HostPropertiesCardView({ onAddClick }) {
           {properties.map((prop) => {
             let imageUrl = "";
             if (prop.photos) {
-              const cleanedPhotos = prop.photos.replace(/[\[\]"]/g, "");
+              const cleanedPhotos = prop.photos.replace(/[[\]"]/g, "");
               let rawUrl = cleanedPhotos.split(",")[0].trim();
               if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))
                 imageUrl = rawUrl;

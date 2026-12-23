@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -134,10 +134,10 @@ function normalizeBookingRecord(item, index) {
     today.getTime() >= startDate.getTime(),
   );
 
-  let currentStep = 3;
-  let badgeLabel = "Pending Host Confirmation";
-  let badgeClasses = "bg-amber-50 text-amber-700 border-amber-200";
-  let isCompletedStay = false;
+  let currentStep;
+  let badgeLabel;
+  let badgeClasses;
+  let isCompletedStay;
 
   if (!hostConfirmed) {
     currentStep = 3;
@@ -248,10 +248,16 @@ export default function BookingHistoryTracking() {
   const navigate = useNavigate();
   const dropdownRef = useRef(null);
 
+  const [initialToken] = useState(
+    () =>
+      getTabToken() ||
+      localStorage.getItem("token") ||
+      localStorage.getItem("access_token"),
+  );
   const [bookings, setBookings] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(initialToken));
   const [refreshing, setRefreshing] = useState(false);
-  const [requiresAuth, setRequiresAuth] = useState(false);
+  const [requiresAuth, setRequiresAuth] = useState(!initialToken);
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [expandedHistoryIds, setExpandedHistoryIds] = useState({});
@@ -269,29 +275,15 @@ export default function BookingHistoryTracking() {
   }, []);
 
   const loadBookingsAndHistory = useCallback(
-    async ({ isManualRefresh = false, silent = false } = {}) => {
-      if (!silent) {
-        if (isManualRefresh) {
-          setRefreshing(true);
-        } else {
-          setLoading(true);
-        }
-      }
-
+    async ({ silent = false } = {}) => {
       const token =
         getTabToken() ||
         localStorage.getItem("token") ||
         localStorage.getItem("access_token");
 
       if (!token) {
-        setBookings([]);
-        setRequiresAuth(true);
-        setLoading(false);
-        setRefreshing(false);
-        return;
+        return { bookings: [], requiresAuth: true };
       }
-
-      setRequiresAuth(false);
 
       try {
         const res = await fetch(`${API_BASE_URL}/api/v1/bookings/my`, {
@@ -299,10 +291,8 @@ export default function BookingHistoryTracking() {
             Authorization: `Bearer ${token}`,
           },
         });
-
         if (res.status === 401) {
-          setBookings([]);
-          setRequiresAuth(true);
+          return { bookings: [], requiresAuth: true };
         } else if (res.ok) {
           const data = await res.json();
           const list = Array.isArray(data)
@@ -316,40 +306,75 @@ export default function BookingHistoryTracking() {
           const normalized = list.map((item, idx) =>
             normalizeBookingRecord(item, idx),
           );
-          setBookings(normalized);
-
-          const liveCandidates = normalized.filter((b) => !b.isCheckoutReached);
-          if (liveCandidates.length > 0) {
-            setSelectedBookingId((prev) =>
-              prev && liveCandidates.some((b) => String(b.id) === String(prev))
-                ? prev
-                : liveCandidates[0].id,
-            );
-          } else {
-            setSelectedBookingId(null);
-          }
+          return { bookings: normalized, requiresAuth: false };
         }
+        return { requiresAuth: false };
       } catch {
-        if (!silent) {
-          setBookings([]);
-        }
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
+        return silent ? null : { bookings: [], requiresAuth: null };
+      }
+    },
+    [],
+  );
+
+  const applyBookingHistory = useCallback(
+    ({ bookings: loadedBookings, requiresAuth: authRequired }) => {
+      if (authRequired !== null) setRequiresAuth(authRequired);
+      if (!Array.isArray(loadedBookings)) return;
+
+      setBookings(loadedBookings);
+      const liveCandidates = loadedBookings.filter(
+        (booking) => !booking.isCheckoutReached,
+      );
+      if (liveCandidates.length > 0) {
+        setSelectedBookingId((prev) =>
+          prev && liveCandidates.some((b) => String(b.id) === String(prev))
+            ? prev
+            : liveCandidates[0].id,
+        );
+      } else {
+        setSelectedBookingId(null);
       }
     },
     [],
   );
 
   useEffect(() => {
-    loadBookingsAndHistory({ isManualRefresh: false, silent: false });
+    if (!initialToken) return;
+    let active = true;
+    loadBookingsAndHistory({ silent: false })
+      .then((result) => {
+        if (active && result) applyBookingHistory(result);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
     const intervalId = setInterval(() => {
-      loadBookingsAndHistory({ isManualRefresh: false, silent: true });
+      loadBookingsAndHistory({ silent: true }).then((result) => {
+        if (active && result) applyBookingHistory(result);
+      });
     }, 5000);
 
-    return () => clearInterval(intervalId);
-  }, [loadBookingsAndHistory]);
+    return () => {
+      active = false;
+      clearInterval(intervalId);
+    };
+  }, [applyBookingHistory, initialToken, loadBookingsAndHistory]);
+
+  const refreshBookingsAndHistory = () => {
+    const token =
+      getTabToken() ||
+      localStorage.getItem("token") ||
+      localStorage.getItem("access_token");
+    if (!token) return;
+
+    setRefreshing(true);
+    loadBookingsAndHistory({ silent: false })
+      .then((result) => {
+        if (result) applyBookingHistory(result);
+      })
+      .finally(() => setRefreshing(false));
+  };
 
   const toggleHistoryExpand = (id) => {
     setExpandedHistoryIds((prev) => ({
@@ -411,12 +436,7 @@ export default function BookingHistoryTracking() {
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() =>
-                  loadBookingsAndHistory({
-                    isManualRefresh: true,
-                    silent: false,
-                  })
-                }
+                onClick={refreshBookingsAndHistory}
                 disabled={refreshing}
                 className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 text-[11px] font-bold px-3.5 py-1.5 rounded-full transition cursor-pointer shadow-2xs"
               >

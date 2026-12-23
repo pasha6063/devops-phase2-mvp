@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import {
   LayoutDashboard,
   Building2,
@@ -41,12 +41,13 @@ import HostReviewsPanel from "./panels/HostReviewsPanel";
 export default function HostDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
+  const session = getTabAuthSession();
+  const parsedUser = session.user || {};
+  const userData = {
+    full_name: parsedUser.full_name || parsedUser.name || "Host",
+    email: parsedUser.email || "",
+  };
   const [activeTab, setActiveTab] = useState("Dashboard");
-
-  const [userData, setUserData] = useState({
-    full_name: "Host",
-    email: "",
-  });
 
   const computeLiveCounts = useCallback(() => {
     const bookings = loadSyncedBookings();
@@ -85,19 +86,10 @@ export default function HostDashboard() {
   }, [activeTab, computeLiveCounts]);
 
   useEffect(() => {
-    const session = getTabAuthSession();
-    const parsedUser = session.user || {};
-
     if (!session.isLoggedIn || !session.token) {
       navigate("/login", { state: { from: location.pathname }, replace: true });
-      return;
     }
-
-    setUserData({
-      full_name: parsedUser.full_name || parsedUser.name || "Host",
-      email: parsedUser.email || "",
-    });
-  }, [navigate, location.pathname]);
+  }, [navigate, location.pathname, session.isLoggedIn, session.token]);
 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileDropdownRef = useRef(null);
