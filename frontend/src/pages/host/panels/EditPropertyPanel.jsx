@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect } from "react";
 import axios from "axios";
 import { CheckSquare, Square, Plus, Send, X, ChevronDown } from "lucide-react";
 import { getTabToken } from "../../../utils/authSession";
@@ -84,7 +84,7 @@ export default function EditPropertyPanel({ propertyId, onBack, onUpdated }) {
           const photoList =
             typeof prop.photos === "string"
               ? prop.photos
-                  .replace(/[\[\]"]/g, "")
+                  .replace(/[[\]"]/g, "")
                   .split(",")
                   .map((p) => p.trim())
               : prop.photos;
@@ -487,19 +487,12 @@ export default function EditPropertyPanel({ propertyId, onBack, onUpdated }) {
 
           <div className="flex flex-wrap items-center gap-4">
             {photos.map((photo, index) => {
-              let preview = "";
-              if (typeof photo === "string") {
-                if (
-                  photo.startsWith("http://") ||
-                  photo.startsWith("https://")
-                ) {
-                  preview = photo;
-                } else {
-                  preview = `${API_ROOT}/${photo.replace(/^\/+/, "")}`;
-                }
-              } else {
-                preview = URL.createObjectURL(photo);
-              }
+              const preview =
+                typeof photo === "string"
+                  ? photo.startsWith("http://") || photo.startsWith("https://")
+                    ? photo
+                    : `${API_ROOT}/${photo.replace(/^\/+/, "")}`
+                  : URL.createObjectURL(photo);
 
               return (
                 <div

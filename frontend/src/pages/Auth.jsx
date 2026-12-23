@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import {
@@ -50,9 +50,9 @@ function resolveGuestPostLoginPath(rawTarget) {
 }
 
 export default function Auth() {
-  const [isRightPanelActive, setIsRightPanelActive] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const isRightPanelActive = location.pathname === "/register";
 
   // Forgot Password View State
   // (Email-based recovery is not implemented; this view only shows guidance.)
@@ -77,8 +77,19 @@ export default function Auth() {
   const [selectedRole, setSelectedRole] = useState("guest");
 
   // Error message state for form display
-  const [registerError, setRegisterError] = useState("");
-  const [loginError, setLoginError] = useState("");
+  const [formError, setFormError] = useState(null);
+  const registerError =
+    formError?.form === "register" && formError.locationKey === location.key
+      ? formError.message
+      : "";
+  const loginError =
+    formError?.form === "login" && formError.locationKey === location.key
+      ? formError.message
+      : "";
+  const setRegisterError = (message) =>
+    setFormError({ form: "register", locationKey: location.key, message });
+  const setLoginError = (message) =>
+    setFormError({ form: "login", locationKey: location.key, message });
 
   useEffect(() => {
     const incomingFrom = location.state?.from;
@@ -101,16 +112,6 @@ export default function Auth() {
       }
     }
   }, [location.state]);
-
-  useEffect(() => {
-    if (location.pathname === "/register") {
-      setIsRightPanelActive(true);
-    } else {
-      setIsRightPanelActive(false);
-    }
-    setRegisterError("");
-    setLoginError("");
-  }, [location.pathname]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -194,7 +195,6 @@ export default function Auth() {
       setRegisterPassword("");
       setConfirmPassword("");
 
-      setIsRightPanelActive(false);
       navigate("/login", { state: location.state });
     } catch (err) {
       console.error("Register Error Details:", err);
@@ -432,7 +432,6 @@ export default function Auth() {
                   <button
                     type="button"
                     onClick={() => {
-                      setIsRightPanelActive(false);
                       navigate("/login", { state: location.state });
                     }}
                     className="text-coral-600 font-bold hover:underline cursor-pointer"
@@ -531,7 +530,6 @@ export default function Auth() {
                   <button
                     type="button"
                     onClick={() => {
-                      setIsRightPanelActive(true);
                       navigate("/register", { state: location.state });
                     }}
                     className="text-coral-600 font-bold hover:underline cursor-pointer"

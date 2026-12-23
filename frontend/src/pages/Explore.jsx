@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   Search,
@@ -319,15 +319,31 @@ function CustomFilterDropdown({ label, value, options, onChange }) {
 export default function Explore() {
   const location = useLocation();
   const resultsTopRef = useRef(null);
+  const initialParams = new URLSearchParams(location.search);
+  const initialBeds = (initialParams.get("beds") || "").replace(/[^0-9]/g, "");
+  const initialAmenities = initialParams.get("amenities");
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchCity, setSearchCity] = useState("All");
-  const [selectedType, setSelectedType] = useState("All");
-  const [priceRange, setPriceRange] = useState(MAX_SLIDER_PRICE);
-  const [priceFilterActive, setPriceFilterActive] = useState(false);
-  const [bedrooms, setBedrooms] = useState("All");
-  const [guests, setGuests] = useState("All");
-  const [selectedAmenities, setSelectedAmenities] = useState([]);
+  const [searchQuery, setSearchQueryState] = useState("");
+  const [searchCity, setSearchCityState] = useState(
+    initialParams.get("city") || "All",
+  );
+  const [selectedType, setSelectedTypeState] = useState("All");
+  const [priceRange, setPriceRangeState] = useState(MAX_SLIDER_PRICE);
+  const [priceFilterActive, setPriceFilterActiveState] = useState(false);
+  const [bedrooms, setBedroomsState] = useState(initialBeds || "All");
+  const [guests, setGuestsState] = useState("All");
+  const [selectedAmenities, setSelectedAmenitiesState] = useState(() =>
+    initialAmenities
+      ? Array.from(
+          new Set(
+            initialAmenities
+              .split(",")
+              .map((amenity) => normalizeAmenityName(amenity))
+              .filter(Boolean),
+          ),
+        )
+      : [],
+  );
 
   // Pagination state (9 properties per page)
   const [currentPage, setCurrentPage] = useState(1);
@@ -338,55 +354,29 @@ export default function Explore() {
   const [errorMessage, setErrorMessage] = useState("");
 
   // Booking Dates passed from Home page
-  const [checkInDate, setCheckInDate] = useState("");
-  const [checkOutDate, setCheckOutDate] = useState("");
+  const [checkInDate, setCheckInDate] = useState(
+    initialParams.get("checkIn") || "",
+  );
+  const [checkOutDate, setCheckOutDate] = useState(
+    initialParams.get("checkOut") || "",
+  );
 
-  // Read URL Query Parameters on Load & sync with Left Sidebar Filters
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const cityParam = params.get("city");
-    const bedsParam = params.get("beds");
-    const amenitiesParam = params.get("amenities");
-    const checkInParam = params.get("checkIn");
-    const checkOutParam = params.get("checkOut");
-
-    if (cityParam) {
-      setSearchCity(cityParam);
-    }
-    if (bedsParam) {
-      const bedNum = bedsParam.replace(/[^0-9]/g, "");
-      if (bedNum) {
-        setBedrooms(bedNum);
-      }
-    }
-    if (amenitiesParam) {
-      const parsedAmenities = amenitiesParam
-        .split(",")
-        .map((a) => normalizeAmenityName(a))
-        .filter(Boolean);
-      setSelectedAmenities(Array.from(new Set(parsedAmenities)));
-    }
-    if (checkInParam) {
-      setCheckInDate(checkInParam);
-    }
-    if (checkOutParam) {
-      setCheckOutDate(checkOutParam);
-    }
-  }, [location.search]);
-
-  // Reset to page 1 whenever filters or search change
-  useEffect(() => {
+  const resetPageOnFilterChange = (setter) => (value) => {
+    setter(value);
     setCurrentPage(1);
-  }, [
-    searchQuery,
-    searchCity,
-    selectedType,
-    priceRange,
-    priceFilterActive,
-    bedrooms,
-    guests,
-    selectedAmenities,
-  ]);
+  };
+  const setSearchQuery = resetPageOnFilterChange(setSearchQueryState);
+  const setSearchCity = resetPageOnFilterChange(setSearchCityState);
+  const setSelectedType = resetPageOnFilterChange(setSelectedTypeState);
+  const setPriceRange = resetPageOnFilterChange(setPriceRangeState);
+  const setPriceFilterActive = resetPageOnFilterChange(
+    setPriceFilterActiveState,
+  );
+  const setBedrooms = resetPageOnFilterChange(setBedroomsState);
+  const setGuests = resetPageOnFilterChange(setGuestsState);
+  const setSelectedAmenities = resetPageOnFilterChange(
+    setSelectedAmenitiesState,
+  );
 
   // Live Backend Data Fetching with AbortController, Debounce & ML Relevance Order
   useEffect(() => {

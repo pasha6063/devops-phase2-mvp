@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Search,
@@ -7,7 +7,6 @@ import {
   User,
   Users,
   ArrowRight,
-  Sparkles,
   TrendingUp,
   ShieldCheck,
   Home as HomeIcon,

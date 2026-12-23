@@ -1,7 +1,6 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Search,
   ChevronDown,
   ChevronUp,
   HelpCircle,
@@ -15,7 +14,6 @@ import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 
 export default function FAQ() {
-  const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
   const [openFaqIndex, setOpenFaqIndex] = useState(0);
 
@@ -98,14 +96,9 @@ export default function FAQ() {
     },
   ];
 
-  const filteredFaqs = faqData.filter((item) => {
-    const matchesCategory =
-      activeCategory === "all" || item.category === activeCategory;
-    const matchesSearch =
-      item.q.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.a.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesCategory && matchesSearch;
-  });
+  const filteredFaqs = faqData.filter(
+    (item) => activeCategory === "all" || item.category === activeCategory,
+  );
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col justify-between">

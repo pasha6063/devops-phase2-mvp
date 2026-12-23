@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Bell,
   CheckCircle2,
@@ -31,6 +31,8 @@ import {
   pushGuestMessage,
   BOOKINGS_UPDATED_EVENT,
 } from "../../../utils/bookingStore";
+
+let notificationSequence = Date.now();
 
 function formatDateDisplay(dateVal) {
   if (!dateVal) return "N/A";
@@ -66,7 +68,6 @@ export default function HostNotifications() {
   }, []);
 
   useEffect(() => {
-    syncAll(false);
     const handleSync = () => syncAll(false);
     window.addEventListener(BOOKINGS_UPDATED_EVENT, handleSync);
     window.addEventListener("storage", handleSync);
@@ -215,7 +216,7 @@ export default function HostNotifications() {
       `Apka property koi or select kro q ky phly ye booked ho chuki ha (${booking.propertyTitle}).`;
 
     pushGuestMessage({
-      dedupeKey: `notif-select-other-${booking.id}-${Date.now()}`,
+      dedupeKey: `notif-select-other-${booking.id}-${++notificationSequence}`,
       recipientEmail: booking.guestEmail,
       recipientName: booking.guestName,
       propertyTitle: booking.propertyTitle,

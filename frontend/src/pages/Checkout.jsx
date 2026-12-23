@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   User,
@@ -152,25 +152,6 @@ export default function Checkout() {
       cnicOrPassport: "",
     })),
   );
-
-  useEffect(() => {
-    const targetCount = Math.max(0, guestsCountParam - 1);
-    setFamilyMembers((prev) => {
-      if (prev.length === targetCount) return prev;
-      if (prev.length > targetCount) {
-        return prev.slice(0, targetCount);
-      }
-      const extraRows = Array.from(
-        { length: targetCount - prev.length },
-        (_, idx) => ({
-          name: "",
-          relation: getDefaultRelationForGroup(groupType, prev.length + idx),
-          cnicOrPassport: "",
-        }),
-      );
-      return [...prev, ...extraRows];
-    });
-  }, [guestsCountParam, groupType]);
 
   const [openDropdownIndex, setOpenDropdownIndex] = useState(null);
   const dropdownRefs = useRef({});

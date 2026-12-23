@@ -1,4 +1,3 @@
-import React from "react";
 import { Edit3, Trash2, Eye, EyeOff } from "lucide-react";
 import { API_ROOT } from "../../../config/api";
 
@@ -24,7 +23,7 @@ export default function HostPropertiesCardView({
       {properties.map((prop) => {
         let imageUrl = "";
         if (prop.photos) {
-          const cleanedPhotos = String(prop.photos).replace(/[\[\]"]/g, "");
+          const cleanedPhotos = String(prop.photos).replace(/[[\]"]/g, "");
           const rawUrl = cleanedPhotos.split(",")[0].trim();
           if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
             imageUrl = rawUrl;
