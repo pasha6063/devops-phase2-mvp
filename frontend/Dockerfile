@@ -10,6 +10,10 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
+# Use same-origin API requests in Docker and Kubernetes.
+ARG VITE_API_URL=""
+ENV VITE_API_URL=${VITE_API_URL}
+
 RUN pnpm build
 
 FROM nginx:alpine
