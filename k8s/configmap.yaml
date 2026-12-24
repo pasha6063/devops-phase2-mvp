@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rentiq-config
+  namespace: rentiq
+data:
+  DB_HOST: "mysql"
+  DB_PORT: "3306"
+  DB_NAME: "rentiq_db"
+  ALGORITHM: "HS256"
+  ACCESS_TOKEN_EXPIRE_MINUTES: "1440"
